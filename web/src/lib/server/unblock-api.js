@@ -72,6 +72,7 @@ export function createService(config) {
     async handle(operation,input) {
       const body=input.body || {};
       const agent=!!input.token;
+      if(operation==='display' && agent)throw new Error('Owner display credentials required');
       /** @type {any} */ let grant;
       if (agent) {
         grant=openAgent(input.token,config.key);
@@ -95,6 +96,18 @@ export function createService(config) {
         const selected=events.filter(e=>e.kind==='enroll' && ids.has(e.payload.grant_id));
         if (new Set(selected.map(e=>e.payload.grant_id)).size!==selected.length) throw new Error('Native source unavailable or ambiguous renewal enrollment');
         return {principal:{kind:'owner',id:user.userid},grants:projectGrants(events,selected),checked_at:new Date(now()*1000).toISOString(),source:'checked'};
+      }
+      if(operation==='display') {
+        // The display needs current decisions, not the potentially unbounded
+        // owner enrollment ledger. All rows above are still signature-checked.
+        const names=new Map();
+        for(const e of events)if(e.kind==='enroll' && typeof e.payload.name==='string')names.set(e.agent_id,e.payload.name.slice(0,100));
+        const items=requests.map(r=>{
+          const agent_name=names.get(r.agent_id) || r.agent_id;
+          const demo=agent_name.toUpperCase().startsWith('DEMO') || r.revisions.every((/** @type {any} */ q)=>typeof q.payload.need==='string' && /^\[(?:LIVE )?DEMO/i.test(q.payload.need));
+          return {request_id:r.id,state:r.state,agent_name,created_at:r.created_at,demo};
+        });
+        return {source:'checked',principal:{kind:'owner',id:user.userid},annotation,checked_at:new Date(now()*1000).toISOString(),items};
       }
       if (agent) authorizeAgent(grant,events,user.userid,now());
       const principal=agent?{kind:grant.kind || 'agent',id:grant.agent_id,environment:grant.environment || 'pilot',agent_ids:grant.agent_ids || [grant.agent_id]}:{kind:'owner',id:user.userid};
